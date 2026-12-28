@@ -12,6 +12,7 @@ import {
   publish,
   reconcile,
   assertScope,
+  safeLink,
 } from "@/lib/payinall";
 const field = (f: FormData, name: string) => String(f.get(name) || "").trim();
 const page = "/panel/tahsilat";
@@ -57,11 +58,20 @@ export async function collect(f: FormData) {
     redirect(page + "?msg=invalid");
   const amount = decimal(field(f, "amount"), 2);
   if (!(amount > 0 && amount <= 99999999999)) redirect(page + "?msg=amount");
+  const payer = [field(f, "first").slice(0, 45), field(f, "last").slice(0, 45)]
+    .filter(Boolean)
+    .join(" ");
+  const note = [payer, field(f, "note").slice(0, 120)]
+    .filter(Boolean)
+    .join(" · ");
+  let destination;
   try {
-    await issue(uid, amount, field(f, "nonce"), field(f, "note").slice(0, 120));
+    destination = await issue(uid, amount, field(f, "nonce"), note);
   } catch {
     redirect(page + "?msg=failed");
   }
+  if (field(f, "go") === "pay" && destination && safeLink(destination))
+    redirect(destination);
   redirect(page + "?msg=created");
 }
 export async function pricing(f: FormData) {

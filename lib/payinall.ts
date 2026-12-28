@@ -299,6 +299,7 @@ export async function issue(
         "UPDATE pay_links SET state='Beklemede',url=?,linkId=? WHERE ref=?",
       )
       .run(data.paymentUrl, data.linkId, ref);
+    return String(data.paymentUrl);
   } catch {
     sql
       .prepare("UPDATE pay_links SET state='Kontrol gerekli' WHERE ref=?")
@@ -407,4 +408,40 @@ export async function reconcile(startDate: string, endDate: string) {
     }
   });
   return { count, skipped };
+}
+
+// Only contact fields with an explicit shared provider ID can be suggested.
+export async function providerContacts() {
+  const response = await call("/api/submerchants/listSubMerchants", {
+    mainMerchantId: main,
+  });
+  if (response.success !== true || !Array.isArray(response.data?.subMerchants))
+    throw Error("contacts");
+  const field = env.PAYINALL_CONTACT_ID_FIELD || "merchantId";
+  const contacts = new Map<
+    string,
+    { name: string; email: string; phone: string } | null
+  >();
+  for (const row of response.data.subMerchants) {
+    const key = row[field];
+    if (!key || typeof key !== "string") continue;
+    contacts.set(
+      key,
+      contacts.has(key)
+        ? null
+        : {
+            name: [row.firstname, row.lastname]
+              .filter(Boolean)
+              .join(" ")
+              .trim()
+              .slice(0, 100),
+            email: String(row.email || "")
+              .trim()
+              .toLowerCase()
+              .slice(0, 254),
+            phone: String(row.mobile || "").slice(0, 25),
+          },
+    );
+  }
+  return contacts;
 }

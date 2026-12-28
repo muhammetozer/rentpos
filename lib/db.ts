@@ -42,6 +42,7 @@ export function db() {
  CREATE TABLE IF NOT EXISTS rates(uid INTEGER PRIMARY KEY REFERENCES users(id),bps INTEGER NOT NULL CHECK(bps BETWEEN 0 AND 10000));
  CREATE VIEW IF NOT EXISTS customers AS SELECT u.id,u.name,u.email,u.active,u.role,'RP-'||(100000+u.id) AS number,p.company,p.phone,p.aid FROM users u LEFT JOIN profiles p ON u.id=p.uid WHERE u.role IN ('customer','reader');
  CREATE TABLE IF NOT EXISTS resets(uid INTEGER PRIMARY KEY REFERENCES users(id),token TEXT NOT NULL UNIQUE,expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS imports(uid INTEGER PRIMARY KEY,actor INTEGER,merchant TEXT UNIQUE,created TEXT DEFAULT CURRENT_TIMESTAMP);
  CREATE TABLE IF NOT EXISTS pay_scope(id INTEGER PRIMARY KEY,scope TEXT);
  CREATE TABLE IF NOT EXISTS pay_merchants(id TEXT PRIMARY KEY,name TEXT,enabled INTEGER,uid INTEGER UNIQUE,uuid TEXT UNIQUE,remote TEXT,draft TEXT,version TEXT UNIQUE,published TEXT,busy INTEGER DEFAULT 0,removed INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS pay_links(ref TEXT PRIMARY KEY,nonce TEXT UNIQUE,uid INTEGER,merchant TEXT,amount INTEGER,note TEXT,state TEXT,linkId TEXT UNIQUE,url TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP,returned INTEGER DEFAULT 0);

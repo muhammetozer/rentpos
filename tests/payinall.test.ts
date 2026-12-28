@@ -119,22 +119,40 @@ test("Payinall | bayi, sabit tutar, tekil kayıt, mutabakat ve fiyatlar", async 
     false,
   );
   await api.directory();
-  sql.exec("INSERT INTO users(id,name,email,role) VALUES(1,'Test','test@example.org','customer')");
+
   const nonce = randomUUID();
   await assert.rejects(api.issue(1, 12345, nonce, ""));
-  sql
-    .prepare("UPDATE pay_merchants SET uid=1,uuid=?,version=?,draft=?")
-    .run(
-      uuid,
-      randomUUID(),
-      JSON.stringify(
-        api.installments.map((i) => ({
-          installment: i,
-          cost: "1.2500",
-          rate: "2.7500",
-        })),
-      ),
-    );
+  const { importCustomers } = await import("../lib/transfer");
+  const row = {
+    id: "sub",
+    company: "Test",
+    name: "Test",
+    email: "test@example.org",
+    phone: "",
+  };
+  assert.throws(() =>
+    importCustomers(
+      [row, { ...row, id: "unknown", email: "other@example.org" }],
+      42,
+    ),
+  );
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM users").get()?.n, 0);
+  importCustomers([row], 42);
+  assert.equal(api.merchant(1)?.id, "sub");
+  assert.throws(() => importCustomers([row], 42));
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM users").get()?.n, 1);
+
+  sql.prepare("UPDATE pay_merchants SET uid=1,uuid=?,version=?,draft=?").run(
+    uuid,
+    randomUUID(),
+    JSON.stringify(
+      api.installments.map((i) => ({
+        installment: i,
+        cost: "1.2500",
+        rate: "2.7500",
+      })),
+    ),
+  );
   await api.publish(api.merchant(1)!);
   assert.ok(api.merchant(1)?.published);
   await api.issue(1, 12345, nonce, "");

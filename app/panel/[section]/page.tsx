@@ -1,3 +1,6 @@
+import Migrate from "../migrate";
+import { configured, merchants, sameScope } from "@/lib/payinall";
+import { UserRoundPlus } from "lucide-react";
 import { Payments } from "../pay";
 import { Wallet } from "lucide-react";
 import Roles from "../roles";
@@ -39,6 +42,7 @@ const links = [
   ["evraklar", "Evraklar"],
   ["roller", "Roller"],
   ["tahsilat", "Tahsilat"],
+  ["aktarim", "Müşteri aktarımı"],
 ];
 export default function Page(props: PageProps) {
   return (
@@ -62,6 +66,7 @@ async function Dashboard({ params, searchParams }: PageProps) {
     !reviewer || can(user, "files"),
     admin,
     admin || user.role === "customer",
+    admin,
   ];
   const index = links.findIndex(([s]) => s === section);
   if (index < 0) notFound();
@@ -79,7 +84,7 @@ async function Dashboard({ params, searchParams }: PageProps) {
           .get(...args)
       : null;
   return (
-    <div className="portal">
+    <div className="portal dashboard">
       <header>
         <div className="shell">
           <Brand />
@@ -103,6 +108,9 @@ async function Dashboard({ params, searchParams }: PageProps) {
       </header>
       <main>
         <nav>
+          <Link className="sidebrand" href="/panel">
+            RentPos
+          </Link>
           {links.map(([s, title], i) => {
             const Icon = [
               LayoutDashboard,
@@ -113,6 +121,7 @@ async function Dashboard({ params, searchParams }: PageProps) {
               Files,
               ShieldCheck,
               Wallet,
+              UserRoundPlus,
             ][i];
             return (
               allowed[i] && (
@@ -130,6 +139,11 @@ async function Dashboard({ params, searchParams }: PageProps) {
         </nav>
         <div className="flex flex-wrap items-center justify-between gap-3 my-6">
           <h1>{links[index][1]}</h1>
+          {admin && index === 4 && (
+            <Link className="cta" href="/panel/aktarim">
+              Müşteri aktar
+            </Link>
+          )}
           {(admin || user.role === "customer") && index < 2 && (
             <Link className="cta" href="/panel/tahsilat">
               Tahsilat Al <ArrowUpRight size={18} />
@@ -164,7 +178,36 @@ async function Dashboard({ params, searchParams }: PageProps) {
             )}
           </div>
         )}
-        {index === 7 ? (
+        {index === 8 ? (
+          <Migrate
+            configured={configured && sameScope()}
+            mail={
+              !!(
+                process.env.SMTP_HOST &&
+                process.env.SMTP_FROM &&
+                process.env.APP_URL?.startsWith("https://")
+              )
+            }
+            linked={merchants().filter((m) => m.uid).length}
+            initial={
+              sameScope()
+                ? merchants()
+                    .filter((m) => m.enabled && !m.uid)
+                    .map((m) => ({
+                      id: m.id,
+                      company: m.name,
+                      name: "",
+                      email: "",
+                      phone: "",
+                    }))
+                : []
+            }
+            existing={sql
+              .prepare("SELECT email FROM users")
+              .all()
+              .map((x) => String(x.email))}
+          />
+        ) : index === 7 ? (
           <Payments user={user} query={await searchParams} />
         ) : index === 6 ? (
           <Roles query={await searchParams} />

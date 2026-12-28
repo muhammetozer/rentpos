@@ -1,3 +1,4 @@
+import Checkout from "./checkout";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { db, type User } from "@/lib/db";
@@ -14,7 +15,7 @@ import {
   sameScope,
   type Price,
 } from "@/lib/payinall";
-import { refresh, sync, collect, pricing } from "./pay-actions";
+import { refresh, sync, pricing } from "./pay-actions";
 import Copy from "./copy";
 type Query = Record<string, string | undefined>;
 const messages: Record<string, string> = {
@@ -72,9 +73,15 @@ export function Payments({ user, query }: { user: User; query: Query }) {
   const choices = admin
     ? (db()
         .prepare(
-          "SELECT c.id,c.name,c.company,c.number FROM customers c JOIN pay_merchants m ON c.id=m.uid WHERE m.enabled=1 AND c.active=1 AND c.role='customer'",
+          "SELECT c.id,c.name,c.company,c.number,m.id AS merchant FROM customers c JOIN pay_merchants m ON c.id=m.uid WHERE m.enabled=1 AND c.active=1 AND c.role='customer'",
         )
-        .all() as Record<string, string>[])
+        .all() as {
+        id: string;
+        name: string;
+        company: string;
+        number: string;
+        merchant: string;
+      }[])
     : [];
   const m = admin ? undefined : merchant(user.id);
   const ready =
@@ -99,60 +106,28 @@ export function Payments({ user, query }: { user: User; query: Query }) {
   return (
     <>
       <Notice query={query} />
-      <div className="grid lg:grid-cols-2 gap-5 mb-5">
-        <article className="box">
-          <small>
-            {mode === "live"
-              ? "CANLI"
-              : mode === "test"
-                ? "TEST"
-                : "BAĞLANTI KAPALI"}{" "}
-            · TRY
-          </small>
-          <h2>Sabit tutarlı ödeme linki</h2>
-          <p>Kart bilgileri Payinall ödeme sayfasında girilir.</p>
-          <form action={collect} className="grid gap-3">
-            <input type="hidden" name="nonce" value={randomUUID()} />
-            {admin && (
-              <label>
-                Müşteri
-                <select name="uid" required defaultValue="">
-                  <option value="">Müşteri seçin</option>
-                  {choices.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.number} · {c.company || c.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label>
-              Tutar (₺)
-              <input
-                name="amount"
-                required
-                inputMode="decimal"
-                placeholder="0,00"
-              />
-            </label>
-            <label>
-              Açıklama (panel içi)
-              <input
-                name="note"
-                maxLength={120}
-                placeholder="Örn. Sipariş 145"
-              />
-            </label>
-            <button disabled={!ready}>Ödeme linki oluştur</button>
-            {!ready && (
-              <p>
-                {!linkReady
-                  ? "Payinall bağlantı ayarları tamamlanmadı."
-                  : "Aktif bir alt bayi eşleştirmesi gerekli."}
-              </p>
-            )}
-          </form>
-        </article>
+      <Checkout
+        key={query.msg}
+        nonce={randomUUID()}
+        admin={admin}
+        choices={
+          admin
+            ? choices.map((c) => ({ ...c, id: String(c.id) }))
+            : [
+                {
+                  id: String(user.id),
+                  name: user.name,
+                  company: m?.name || "",
+                  merchant: m?.id || "",
+                  number: "RP-" + (100000 + user.id),
+                },
+              ]
+        }
+        mode={mode}
+        ready={!!ready}
+        connected={linkReady}
+      />
+      <div className="mb-5">
         {admin ? (
           <article className="box">
             <h2>Payinall bağlantısı</h2>
@@ -162,7 +137,8 @@ export function Payments({ user, query }: { user: User; query: Query }) {
                 : "API erişim bilgileri eksik."}{" "}
               {merchants().filter((x) => x.enabled).length} aktif alt bayi.
               Eşleştirme için{" "}
-              <Link href="/panel/musteriler">müşteri detayını</Link> açın.
+              <Link href="/panel/musteriler">müşteri detayını</Link> açın.{" "}
+              <Link href="/panel/aktarim">Mevcut müşterileri aktar →</Link>
             </p>
             <form action={refresh}>
               <button disabled={!configured} className="light">
