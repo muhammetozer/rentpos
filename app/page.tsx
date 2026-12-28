@@ -1,3 +1,4 @@
+import Navbar from "@/components/navbar";
 import {
   ArrowRight,
   CreditCard,
@@ -11,6 +12,7 @@ import {
 export default function Home() {
   return (
     <main>
+      <Navbar />
       {/* HERO */}
       <section className="relative overflow-hidden bg-[#7A1425] pt-32 pb-20 lg:pt-40 lg:pb-28">
         <div className="absolute right-[-150px] top-[-150px] h-[500px] w-[500px] rounded-full bg-white/10 blur-3xl" />
@@ -67,7 +69,7 @@ export default function Home() {
               </a>
 
               <a
-                href="tel:+905319601509"
+                href="/basvuru"
                 className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/30 bg-white/10 px-6 py-3.5 text-sm font-semibold text-white backdrop-blur-sm transition-all hover:bg-white/20"
               >
                 Hemen Başvur
@@ -139,7 +141,7 @@ export default function Home() {
                     </p>
 
                     <p className="mt-2 text-xs leading-5 text-white/60">
-                      Türkiye'deki tüm bankalarla uyumlu
+                      Türkiye&apos;deki tüm bankalarla uyumlu
                       taksit altyapısı.
                     </p>
                   </div>
@@ -299,7 +301,7 @@ export default function Home() {
               </h3>
 
               <p className="mt-3 text-sm leading-6 text-slate-600">
-                Türkiye'deki tüm bankalarla uyumlu esnek
+                Türkiye&apos;deki tüm bankalarla uyumlu esnek
                 taksit altyapısıyla müşterilerinize ödeme
                 kolaylığı sağlayın.
               </p>

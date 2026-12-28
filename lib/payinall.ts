@@ -1,0 +1,410 @@
+import { createHmac, randomUUID } from "node:crypto";
+import { atomic, db, digest } from "./db";
+
+const env = process.env;
+export const mode = env.PAYINALL_MODE || "off";
+const main = env.PAYINALL_MAIN_ID,
+  secret = env.PAYINALL_SECRET;
+const integrator = env.PAYINALL_INTEGRATOR_ID || main;
+const integrationKey = env.PAYINALL_INTEGRATOR_SECRET || secret;
+const host =
+  mode === "live"
+    ? "https://payinallposapi.erpapay.com"
+    : "https://payinallpostestapi.erpapay.com";
+const subField = env.PAYINALL_LINK_SUB_FIELD || "",
+  amountField = env.PAYINALL_LINK_AMOUNT_FIELD || "",
+  refField = env.PAYINALL_LINK_REF_FIELD || "",
+  linkField = env.PAYINALL_REPORT_LINK_FIELD || "";
+const unit = env.PAYINALL_LINK_UNIT,
+  reportUnit = env.PAYINALL_REPORT_UNIT;
+const checkout = env.PAYINALL_CHECKOUT_HOST || "posmerchant.payinall.com";
+const origin = env.APP_URL;
+const fields = [subField, amountField, ...(refField ? [refField] : [])];
+export const configured = !!(
+  main &&
+  secret &&
+  integrator &&
+  integrationKey &&
+  ["test", "live"].includes(mode)
+);
+export const linkReady = !!(
+  configured &&
+  origin &&
+  (refField || linkField) &&
+  ["TRY", "kurus"].includes(reportUnit || "") &&
+  /^https:\/\/[a-z0-9.-]+\/?$/i.test(origin) &&
+  ["TRY", "kurus"].includes(unit || "") &&
+  fields.every((k) => /^[A-Za-z][A-Za-z0-9_]*$/.test(k)) &&
+  new Set([
+    ...fields.map((k) => k.toLowerCase()),
+    "merchantid",
+    "secretkey",
+    "backrefurl",
+  ]).size ===
+    fields.length + 3
+);
+export const reportReady =
+  configured && ["TRY", "kurus"].includes(reportUnit || "");
+export const priceReady =
+  configured && !!env.PAYINALL_MAIN_UUID && mode === "live";
+export const installments = Array.from({ length: 12 }, (_, i) => i + 1);
+export type Price = { installment: number; rate: string; cost: string };
+export type Merchant = {
+  id: string;
+  name: string;
+  enabled: number;
+  uid: number | null;
+  uuid: string | null;
+  remote: string;
+  draft: string | null;
+  version: string | null;
+  published: string | null;
+  busy: number;
+  removed: number;
+};
+export function merchants() {
+  return db()
+    .prepare("SELECT * FROM pay_merchants ORDER BY name")
+    .all() as Merchant[];
+}
+export function merchant(uid: number) {
+  return db().prepare("SELECT * FROM pay_merchants WHERE uid=?").get(uid) as
+    Merchant | undefined;
+}
+export function decimal(v: unknown, places: number) {
+  const s = String(v).trim().replace(",", ".");
+  if (!/^\d{1,10}(\.\d+)?$/.test(s)) return NaN;
+  const [whole, fraction = ""] = s.split(".");
+  if (fraction.length > places) return NaN;
+  const n = Number(whole + fraction.padEnd(places, "0"));
+  return Number.isSafeInteger(n) ? n : NaN;
+}
+export function percent(v: unknown) {
+  const n = decimal(v, 4);
+  if (!(n >= 0 && n <= 1000000)) throw Error("rate");
+  return (n / 10000).toFixed(4);
+}
+export function sameScope() {
+  const current = db().prepare("SELECT scope FROM pay_scope").get();
+  return (
+    !current ||
+    current.scope === digest(JSON.stringify([mode, main, integrator]))
+  );
+}
+export function assertScope() {
+  if (!configured) throw Error("config");
+  const scope = digest(JSON.stringify([mode, main, integrator]));
+  db().prepare("INSERT OR IGNORE INTO pay_scope VALUES(1,?)").run(scope);
+  if (!db().prepare("SELECT 1 FROM pay_scope WHERE scope=?").get(scope))
+    throw Error("scope");
+}
+async function call(path: string, payload: object, priceKey?: string) {
+  assertScope();
+  const body = JSON.stringify(payload),
+    headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (priceKey) {
+    if (!priceReady) throw Error("price");
+    const ts = String(Math.floor(Date.now() / 1000));
+    const message = ["PUT", path, ts, priceKey, digest(body)].join("\n");
+    Object.assign(headers, {
+      "X-Merchant-Id": env.PAYINALL_MAIN_UUID,
+      "X-Timestamp": ts,
+      "Idempotency-Key": priceKey,
+      "X-Signature": createHmac("sha512", secret!)
+        .update(message)
+        .digest("hex"),
+    });
+  }
+  const response = await fetch(host + path, {
+    method: priceKey ? "PUT" : "POST",
+    headers,
+    body,
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw Error("provider");
+  return response.json();
+}
+export async function directory() {
+  const data = await call("/api/payorder/listAllMerchantInfo", {
+    entegratorMerchantId: integrator,
+    secretKey: integrationKey,
+  });
+  if (
+    !data.success ||
+    data.entegratorMerchantId !== integrator ||
+    !Array.isArray(data.merchants) ||
+    data.merchantCount !== data.merchants.length
+  )
+    throw Error("directory");
+  atomic(() => {
+    const sql = db();
+    sql.exec("UPDATE pay_merchants SET enabled=0");
+    for (const m of data.merchants) {
+      if (
+        typeof m.merchantId !== "string" ||
+        !m.merchantId ||
+        !m.companyName ||
+        m.merchantId === main
+      )
+        throw Error("merchant");
+      const virtual = (Array.isArray(m.rates) ? m.rates : []).filter(
+        (v: Record<string, unknown>) =>
+          v.product === "virtual_pos" &&
+          v.currency === "TRY" &&
+          v.usageMode === "NEXT_DAY" &&
+          v.bankKey === "default" &&
+          v.cardSegment === "all" &&
+          !v.cardType &&
+          !v.cardScheme &&
+          !v.cardOrigin &&
+          !v.onUsMode,
+      );
+      const prices = installments.map((i) => {
+        const rows = virtual.filter(
+          (v: { installment: number }) => v.installment === i,
+        );
+        return rows.length === 1 ? percent(rows[0].rate) : null;
+      });
+      sql
+        .prepare(
+          "INSERT INTO pay_merchants(id,name,remote,enabled) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,remote=excluded.remote,enabled=excluded.enabled",
+        )
+        .run(
+          m.merchantId,
+          m.companyName,
+          JSON.stringify(prices),
+          Number(m.pricingStatus === "available" && prices.some(Boolean)),
+        );
+    }
+  });
+}
+export async function publish(m: Merchant) {
+  if (
+    !priceReady ||
+    !m.uuid ||
+    !m.draft ||
+    !m.version ||
+    !m.enabled ||
+    m.busy > Math.floor(Date.now() / 1000) - 90
+  )
+    throw Error("price");
+  const rates = (JSON.parse(m.draft) as Price[]).map(
+    ({ installment, rate }) => ({ installment, rate }),
+  );
+  const sql = db();
+  if (
+    !sql
+      .prepare(
+        "UPDATE pay_merchants SET busy=unixepoch() WHERE version=? AND enabled=1 AND (busy=0 OR busy<unixepoch()-90)",
+      )
+      .run(m.version).changes
+  )
+    throw Error("locked");
+  try {
+    const r = await call(
+      "/api/integrations/submerchants/" + m.uuid + "/sale-prices/next-day",
+      { rates },
+      m.version,
+    );
+    if (
+      r.submerchant_id !== m.uuid ||
+      r.valor_days !== 1 ||
+      r.approval_required !== false ||
+      !Array.isArray(r.rates) ||
+      r.rates.length !== 12 ||
+      !rates.every((item) =>
+        r.rates.some(
+          (v: Price) =>
+            v.installment === item.installment && percent(v.rate) === item.rate,
+        ),
+      )
+    )
+      throw Error("response");
+    sql
+      .prepare(
+        "UPDATE pay_merchants SET published=draft,remote=?,removed=? WHERE version=?",
+      )
+      .run(
+        JSON.stringify(rates.map((v) => v.rate)),
+        Number(r.removed_override_count || 0),
+        m.version,
+      );
+  } finally {
+    sql
+      .prepare("UPDATE pay_merchants SET busy=0 WHERE version=?")
+      .run(m.version);
+  }
+}
+export function safeLink(value: string) {
+  try {
+    const u = new URL(value);
+    return (
+      u.protocol === "https:" &&
+      u.host === checkout &&
+      !u.username &&
+      !u.password &&
+      u.pathname !== "/"
+    );
+  } catch {
+    return false;
+  }
+}
+export async function issue(
+  uid: number,
+  amount: number,
+  nonce: string,
+  note: string,
+) {
+  assertScope();
+  const m = merchant(uid);
+  if (
+    !linkReady ||
+    !m?.enabled ||
+    !Number.isSafeInteger(amount) ||
+    amount < 1 ||
+    amount > 99999999999 ||
+    !/^[a-f0-9-]{36}$/.test(nonce)
+  )
+    throw Error("input");
+  const ref = randomUUID().replaceAll("-", ""),
+    sql = db();
+  if (
+    !sql
+      .prepare(
+        "INSERT OR IGNORE INTO pay_links(ref,nonce,uid,merchant,amount,note,state) VALUES(?,?,?,?,?,?,'Oluşturuluyor')",
+      )
+      .run(ref, nonce, uid, m.id, amount, note).changes
+  )
+    return;
+  try {
+    const data = await call("/api/payorderlink/createpaylink", {
+      merchantId: main,
+      secretKey: secret,
+      backrefUrl: new URL("/api/payinall/return/" + ref, origin).href,
+      [subField]: m.id,
+      [amountField]: unit === "TRY" ? amount / 100 : amount,
+      ...(refField ? { [refField]: ref } : {}),
+    });
+    if (
+      data.success !== true ||
+      typeof data.linkId !== "string" ||
+      !data.linkId ||
+      !safeLink(data.paymentUrl)
+    )
+      throw Error("response");
+    sql
+      .prepare(
+        "UPDATE pay_links SET state='Beklemede',url=?,linkId=? WHERE ref=?",
+      )
+      .run(data.paymentUrl, data.linkId, ref);
+  } catch {
+    sql
+      .prepare("UPDATE pay_links SET state='Kontrol gerekli' WHERE ref=?")
+      .run(ref);
+    throw Error("uncertain");
+  }
+}
+export async function reconcile(startDate: string, endDate: string) {
+  if (!reportReady) throw Error("report");
+  const data = await call("/api/payorder/listAllMerchantPayorder", {
+    entegratorMerchantId: integrator,
+    secretKey: integrationKey,
+    startDate,
+    endDate,
+  });
+  if (
+    data.entegratorMerchantId !== integrator ||
+    !Array.isArray(data.virtualPos?.list) ||
+    data.success === false
+  )
+    throw Error("response");
+  const sql = db();
+  let count = 0,
+    skipped = 0;
+  atomic(() => {
+    for (const r of data.virtualPos.list) {
+      if (
+        !r ||
+        typeof r.MerchantId !== "string" ||
+        typeof r.TransactionId !== "string"
+      ) {
+        skipped++;
+        continue;
+      }
+      const m = sql
+        .prepare("SELECT uid FROM pay_merchants WHERE id=? AND uid IS NOT NULL")
+        .get(String(r.MerchantId));
+      const amount = decimal(r.Amount, reportUnit === "TRY" ? 2 : 0);
+      const date = Date.parse(r.DateUpdate);
+      if (
+        !m ||
+        !Number.isSafeInteger(amount) ||
+        amount <= 0 ||
+        !Number.isFinite(date) ||
+        !r.TransactionId ||
+        r.TransactionType !== "Satış" ||
+        !["Başarılı", "Başarısız"].includes(r.Status) ||
+        ((r.Currency || r.CurrencyCode) &&
+          !["TRY", "949"].includes(String(r.Currency || r.CurrencyCode)))
+      ) {
+        skipped++;
+        continue;
+      }
+      const reference = String(r.TransactionId);
+      if (!/^[a-zA-Z0-9_-]{1,100}$/.test(reference)) {
+        skipped++;
+        continue;
+      }
+      const row = sql
+        .prepare(
+          "SELECT ref,amount,uid,merchant,linkId FROM pay_links WHERE ref=? OR linkId=?",
+        )
+        .all(reference, linkField ? String(r[linkField] || "") : "");
+      if (
+        row.length > 1 ||
+        row.some(
+          (l) =>
+            l.amount !== amount ||
+            l.uid !== m.uid ||
+            l.merchant !== r.MerchantId ||
+            (linkField && r[linkField] && l.linkId !== r[linkField]),
+        )
+      ) {
+        skipped++;
+        continue;
+      }
+      const existing = sql
+        .prepare("SELECT * FROM transactions WHERE reference=?")
+        .get(reference);
+      if (
+        existing &&
+        (existing.uid !== m.uid ||
+          existing.amount !== amount ||
+          !["Başarılı", "Başarısız"].includes(String(existing.status)) ||
+          (existing.status === "Başarılı" && r.Status !== "Başarılı"))
+      ) {
+        skipped++;
+        continue;
+      }
+      sql
+        .prepare(
+          "INSERT INTO transactions(uid,reference,created,amount,status) VALUES(?,?,?,?,?) ON CONFLICT(reference) DO UPDATE SET status=excluded.status",
+        )
+        .run(
+          m.uid,
+          reference,
+          new Date(date).toISOString().slice(0, 19).replace("T", " "),
+          amount,
+          r.Status,
+        );
+      if (row.length && r.Status === "Başarılı")
+        sql
+          .prepare("UPDATE pay_links SET state='Ödendi' WHERE ref=?")
+          .run(row[0].ref);
+      if (!existing || existing.status !== r.Status) count++;
+    }
+  });
+  return { count, skipped };
+}

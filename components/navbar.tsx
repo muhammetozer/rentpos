@@ -10,6 +10,7 @@ export default function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
 
   const links = [
+    { name: "Giriş Yap", href: "/giris" },
     { name: "Ürünler", href: "#urunler" },
     { name: "Çözümler", href: "#cozumler" },
     { name: "Hakkımızda", href: "#hakkimizda" },
@@ -60,7 +61,7 @@ export default function Navbar() {
           </a>
 
           <a
-            href="tel:+905319601509"
+            href="/basvuru"
             className="rounded-lg bg-[#7A1425] px-5 py-2.5 text-[14px] font-semibold text-white transition-all duration-200 hover:bg-[#5E0F1D] hover:shadow-md"
           >
             Hemen Başvur
@@ -107,7 +108,7 @@ export default function Navbar() {
           </a>
 
           <a
-            href="tel:+905319601509"
+            href="/basvuru"
             onClick={() => setIsOpen(false)}
             className="mt-4 rounded-lg bg-[#7A1425] px-5 py-3 text-center text-[14px] font-semibold text-white transition-colors hover:bg-[#5E0F1D]"
           >

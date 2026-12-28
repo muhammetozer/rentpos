@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import Navbar from "@/components/navbar";
 
 export const metadata: Metadata = {
   title: "RentPos | Güvenli ve Hızlı Ödeme Altyapısı",
@@ -16,7 +15,6 @@ export default function RootLayout({
   return (
     <html lang="tr">
       <body className="bg-white text-slate-900 antialiased">
-        <Navbar />
         {children}
       </body>
     </html>
