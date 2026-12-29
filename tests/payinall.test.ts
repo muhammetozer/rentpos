@@ -118,6 +118,9 @@ test("Payinall | bayi, sabit tutar, tekil kayıt, mutabakat ve fiyatlar", async 
     api.safeLink("https://checkout.example.org.bad.example/path"),
     false,
   );
+  assert.equal((await api.checkDirectory()).ok, true);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM pay_scope").get()?.n, 0);
+  assert.equal(api.merchants().length, 0);
   await api.directory();
 
   const nonce = randomUUID();

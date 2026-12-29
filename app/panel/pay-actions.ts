@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { db, requireUser, can } from "@/lib/db";
 import {
   directory,
+  checkDirectory,
   issue,
   decimal,
   percent,
@@ -134,4 +135,9 @@ export async function pricing(f: FormData) {
   redirect(
     path + (op === "publish" ? "published" : op === "bind" ? "bound" : "saved"),
   );
+}
+
+export async function testConnection() {
+  await requireUser(["admin"]);
+  return checkDirectory();
 }

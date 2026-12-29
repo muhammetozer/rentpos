@@ -1,3 +1,4 @@
+import CheckConnection from "./check-connection";
 import Checkout from "./checkout";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
@@ -131,6 +132,26 @@ export function Payments({ user, query }: { user: User; query: Query }) {
         {admin ? (
           <article className="box">
             <h2>Payinall bağlantısı</h2>
+            {configured ? (
+              <>
+                <p>
+                  {mode === "test" ? "Test" : "Canlı"} ortamı ·{" "}
+                  {reportReady
+                    ? "Rapor ayarları tanımlı"
+                    : "Rapor birimi eksik"}{" "}
+                  ·{" "}
+                  {linkReady
+                    ? "Ödeme linki alanları tanımlı"
+                    : "Ödeme linki ayarları eksik"}
+                </p>
+                <CheckConnection />
+              </>
+            ) : (
+              <p>
+                Sunucuda <code>npm run payinall:setup</code> komutunu
+                çalıştırın.
+              </p>
+            )}
             <p>
               {configured
                 ? "Sunucu ayarları tanımlı."

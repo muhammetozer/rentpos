@@ -39,3 +39,9 @@ Komisyon izni olan personel taslak hazırlayabilir. Yayın sadece süper admin i
 4. En fazla 50 satırı seçip onaylayın. Bir satırda çakışma olursa tüm seçim geri alınır. Yeni hesaplar yeniden başvuru yapmaz. İlk parola bilinmeyen rastgele bir değerdir. Otomatik davet gönderilmez. SMTP ve APP_URL ayarlarını test ettikten sonra müşteriyi /sifre adresine yönlendirin. Payinall hesabı ve erişimleri değişmez.
 5. Tahsilat ekranında en fazla 31 günlük dönemler halinde satışları eşitleyin. İlk olarak bir pilot müşterinin işlem sayısı ve toplamını Payinall ile karşılaştırın. İade ve iptaller dahil değildir.
 6. Ödeme al seçeneği oluşturulan Payinall adresine yönlendirir. Ödeme linki oluştur seçeneği kullanıcıyı RentPos içinde tutar. Ödeyenin ad ve soyadı girilirse açıklamayla birlikte yerel talep kaydına yazılır. Kart verisi alınmaz. Komisyon müşteriye otomatik eklenmez.
+
+## Etkileşimli yerel kurulum
+
+Node.js 24 ile proje dizininde `npm ci` sonrasında `npm run payinall:setup` çalıştırın. İlk bağlantı için Test seçin ve o ortama ait ana bayi kimliği ile gizli anahtarı terminale girin. Ayrı entegratör varsa onun bilgilerini girin. Link sözleşmesini henüz almadıysanız ilgili soruya hayır yanıtı verin. Bu durumda yeni kurulumda bayi listesi test edilebilir, tahsilat kapalı kalır.
+
+Komut listAllMerchantInfo çağrısı ile kullanılan entegratör hesabının bayi listesini doğrular. Ödeme ve fiyat yetkilerini doğrulamaz. Başarılı sonuç ve kaydetme onayından sonra .env.local güncellenir. Bu dosyayı paylaşmayın. Ortam veya hesap değiştirirken ayrı veritabanı kullanın. Sunucuyu yeniden başlatıp süper admin olarak Tahsilat → Bağlantıyı test et düğmesine basın. Bu kontrol veritabanına bayi veya ödeme kaydetmez.

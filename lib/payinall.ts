@@ -126,11 +126,22 @@ async function call(path: string, payload: object, priceKey?: string) {
   if (!response.ok) throw Error("provider");
   return response.json();
 }
-export async function directory() {
-  const data = await call("/api/payorder/listAllMerchantInfo", {
-    entegratorMerchantId: integrator,
-    secretKey: integrationKey,
+async function readDirectory() {
+  if (!configured) throw Error("config");
+  const response = await fetch(host + "/api/payorder/listAllMerchantInfo", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      entegratorMerchantId: integrator,
+      secretKey: integrationKey,
+    }),
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
   });
+  if (!response.ok) throw Error("HTTP " + response.status);
+  const data = await response.json();
+
   if (
     !data.success ||
     data.entegratorMerchantId !== integrator ||
@@ -138,6 +149,37 @@ export async function directory() {
     data.merchantCount !== data.merchants.length
   )
     throw Error("directory");
+  return data;
+}
+export async function checkDirectory() {
+  try {
+    const data = await readDirectory();
+    return {
+      ok: true,
+      message:
+        "Bayi listesi doğrulandı. Payinall " +
+        data.merchantCount +
+        " bayi döndürdü.",
+    };
+  } catch (error) {
+    const code =
+      error instanceof Error && /^HTTP \d{3}$/.test(error.message)
+        ? error.message
+        : "";
+    return {
+      ok: false,
+      message: (
+        "Bayi listesi doğrulanamadı. " +
+        code +
+        " Ortam, anahtar, erişim yetkisi ve sunucu IP iznini kontrol edin."
+      ).trim(),
+    };
+  }
+}
+export async function directory() {
+  if (!sameScope()) throw Error("scope");
+  const data = await readDirectory();
+  assertScope();
   atomic(() => {
     const sql = db();
     sql.exec("UPDATE pay_merchants SET enabled=0");
