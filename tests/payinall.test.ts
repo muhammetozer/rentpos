@@ -200,11 +200,25 @@ test("Payinall | bayi, sabit tutar, tekil kayıt, mutabakat ve fiyatlar", async 
   await assert.rejects(api.publish({ ...current, draft: "[]" }));
   await api.publish(current);
   assert.ok(api.merchant(1)?.published);
-  await api.issue(1, 12345, nonce, "");
-  await api.issue(1, 12345, nonce, "");
+  const url = await api.issue(1, 12345, nonce, "");
+  assert.equal(url, "https://checkout.example.org/pay/test");
+  assert.equal(await api.issue(1, 12345, nonce, ""), url);
+  await assert.rejects(api.issue(1, 12346, nonce, ""));
+  await assert.rejects(api.issue(1, 12345, nonce, "changed"));
   assert.equal(issued, 1);
   const sync = () => api.reconcile("2026-01-01", "2026-01-02");
-  assert.equal((await sync()).skipped, 3);
+  const result = await sync();
+  assert.equal(result.skipped, 3);
+  assert.equal(result.reasons["Para birimi"], 1);
+  assert.equal(result.reasons["Bağlantı uyuşmazlığı"] >= 1, true);
+  assert.match(
+    String(
+      sql
+        .prepare("SELECT detail FROM audit_log WHERE event='Satış eşitleme'")
+        .get()?.detail,
+    ),
+    /3 atlandı/,
+  );
   assert.equal(
     sql.prepare("SELECT state FROM pay_links").get()?.state,
     "Beklemede",
@@ -212,6 +226,7 @@ test("Payinall | bayi, sabit tutar, tekil kayıt, mutabakat ve fiyatlar", async 
   valid = true;
   assert.equal((await sync()).count, 1);
   assert.equal((await sync()).count, 0);
+  await assert.rejects(api.issue(1, 12345, nonce, ""));
   assert.equal(
     sql.prepare("SELECT state FROM pay_links").get()?.state,
     "Ödendi",

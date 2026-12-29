@@ -1,6 +1,7 @@
 import Migrate from "../migrate";
 import { configured, merchants, sameScope } from "@/lib/payinall";
-import { UserRoundPlus } from "lucide-react";
+import { AccountSecurity, AuditLog } from "../security";
+import { History, UserRound, UserRoundPlus } from "lucide-react";
 import { Payments } from "../pay";
 import { Wallet } from "lucide-react";
 import Roles from "../roles";
@@ -43,6 +44,8 @@ const links = [
   ["roller", "Roller"],
   ["tahsilat", "Tahsilat"],
   ["aktarim", "Müşteri aktarımı"],
+  ["hesap", "Hesabım"],
+  ["kayitlar", "İşlem günlüğü"],
 ];
 export default function Page(props: PageProps) {
   return (
@@ -66,6 +69,8 @@ async function Dashboard({ params, searchParams }: PageProps) {
     !reviewer || can(user, "files"),
     admin,
     admin || user.role === "customer",
+    admin,
+    true,
     admin,
   ];
   const index = links.findIndex(([s]) => s === section);
@@ -122,6 +127,8 @@ async function Dashboard({ params, searchParams }: PageProps) {
               ShieldCheck,
               Wallet,
               UserRoundPlus,
+              UserRound,
+              History,
             ][i];
             return (
               allowed[i] && (
@@ -178,7 +185,11 @@ async function Dashboard({ params, searchParams }: PageProps) {
             )}
           </div>
         )}
-        {index === 8 ? (
+        {index === 9 ? (
+          <AccountSecurity user={user} query={await searchParams} />
+        ) : index === 10 ? (
+          <AuditLog query={await searchParams} />
+        ) : index === 8 ? (
           <Migrate
             configured={configured && sameScope()}
             mail={

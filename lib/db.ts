@@ -46,6 +46,8 @@ export function db() {
  CREATE TABLE IF NOT EXISTS pay_scope(id INTEGER PRIMARY KEY,scope TEXT);
  CREATE TABLE IF NOT EXISTS pay_merchants(id TEXT PRIMARY KEY,name TEXT,enabled INTEGER,uid INTEGER UNIQUE,uuid TEXT UNIQUE,remote TEXT,draft TEXT,version TEXT UNIQUE,published TEXT,busy INTEGER DEFAULT 0,removed INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS pay_links(ref TEXT PRIMARY KEY,nonce TEXT UNIQUE,uid INTEGER,merchant TEXT,amount INTEGER,note TEXT,state TEXT,linkId TEXT UNIQUE,url TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP,returned INTEGER DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY,actor INTEGER,event TEXT NOT NULL,target TEXT NOT NULL,detail TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+ CREATE INDEX IF NOT EXISTS audit_event ON audit_log(event,id);
  CREATE INDEX IF NOT EXISTS by_owner ON transactions(uid,created);`);
   const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
   if (
@@ -132,4 +134,15 @@ export function staffRoles() {
   return db()
     .prepare("SELECT * FROM staff_roles ORDER BY name")
     .all() as StaffRole[];
+}
+
+export function audit(
+  actor: number | null,
+  event: string,
+  target: string | number | bigint,
+  detail = "",
+) {
+  db()
+    .prepare("INSERT INTO audit_log(actor,event,target,detail) VALUES(?,?,?,?)")
+    .run(actor, event, String(target), detail);
 }

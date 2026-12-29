@@ -44,7 +44,10 @@ function Notice({ query }: { query: Query }) {
     return (
       <p role="status">
         {query.count} kayıt işlendi. {query.skip} kayıt kapsam dışında veya
-        inceleme gerektiriyor.
+        inceleme gerektiriyor.{" "}
+        <Link href="/panel/kayitlar?event=Satış%20eşitleme">
+          Eşitleme ayrıntıları
+        </Link>
       </p>
     );
   return query.msg && Object.hasOwn(messages, query.msg) ? (

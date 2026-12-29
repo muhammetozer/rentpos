@@ -1,5 +1,5 @@
 "use server";
-import { can, atomic, permissions, transitions } from "@/lib/db";
+import { audit, can, atomic, permissions, transitions } from "@/lib/db";
 import { readFile, saveFile } from "@/lib/files";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
@@ -40,6 +40,7 @@ export async function login(f: FormData) {
   sql
     .prepare("INSERT INTO sessions VALUES(?,?,?)")
     .run(digest(token), u.id, now + 28800000);
+  audit(u.id, "Oturum açıldı", u.id);
   jar.set("rp_session", token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -86,7 +87,7 @@ export async function apply(f: FormData) {
   redirect("/basvuru?ok=1");
 }
 export async function manage(f: FormData) {
-  await requireUser(["admin"]);
+  const actor = await requireUser(["admin"]);
   const choice = get(f, "role"),
     rid = choice.startsWith("staff:") ? Number(choice.slice(6)) : 0;
   const role = rid ? "review" : choice,
@@ -142,6 +143,19 @@ export async function manage(f: FormData) {
     sql
       .prepare("INSERT OR REPLACE INTO grants VALUES(?,?)")
       .run(uid, rid ? "" : selected.join(","));
+    audit(
+      actor.id,
+      id ? "Kullanıcı güncellendi" : "Kullanıcı eklendi",
+      uid,
+      [
+        rid ? "Rol #" + rid : role,
+        !id || f.has("active") ? "Aktif" : "Pasif",
+        pass && id ? "Şifre yenilendi" : "",
+        ...selected,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
   });
   redirect("/panel/kullanicilar?ok=1");
 }
@@ -178,13 +192,14 @@ export async function review(f: FormData) {
     sql
       .prepare("INSERT INTO decisions(aid,actor,status,note) VALUES(?,?,?,?)")
       .run(id, user.id, status, note);
+    audit(user.id, "Başvuru kararı", id, status);
   });
   revalidatePath("/panel", "layout");
   redirect("/panel/basvurular?ok=1");
 }
 
 export async function convert(f: FormData) {
-  await requireUser(["admin"]);
+  const actor = await requireUser(["admin"]);
   const sql = db(),
     id = get(f, "id"),
     pass = String(f.get("password") ?? "");
@@ -206,6 +221,12 @@ export async function convert(f: FormData) {
     sql
       .prepare("INSERT INTO profiles VALUES(?,?,?,?)")
       .run(result.lastInsertRowid, id, a.company, a.phone);
+    audit(
+      actor.id,
+      "Başvurudan müşteri oluşturuldu",
+      result.lastInsertRowid,
+      "Başvuru #" + id,
+    );
   });
   redirect("/panel/musteriler?ok=1");
 }
@@ -238,6 +259,7 @@ export async function editProfile(f: FormData) {
         "INSERT INTO profiles(uid,company,phone) VALUES(?,?,?) ON CONFLICT(uid) DO UPDATE SET company=excluded.company,phone=excluded.phone",
       )
       .run(id, company, phone);
+    audit(user.id, "Müşteri güncellendi", id);
   });
   redirect("/panel/musteriler?ok=1");
 }
@@ -310,7 +332,7 @@ function selectedRights(f: FormData) {
   return [...set];
 }
 export async function saveRole(f: FormData) {
-  await requireUser(["admin"]);
+  const actor = await requireUser(["admin"]);
   const sql = db(),
     id = get(f, "id"),
     name = get(f, "name"),
@@ -326,6 +348,7 @@ export async function saveRole(f: FormData) {
           .run(id).changes
       )
         redirect(fail);
+      audit(actor.id, "Rol silindi", id);
       return;
     }
     if (
@@ -361,6 +384,12 @@ export async function saveRole(f: FormData) {
         .run(name, rights.join(",")).changes
     )
       redirect(fail);
+    audit(
+      actor.id,
+      id ? "Rol güncellendi" : "Rol eklendi",
+      name,
+      rights.join(", "),
+    );
   });
   redirect("/panel/roller?ok=1");
 }
@@ -383,5 +412,11 @@ export async function rate(f: FormData) {
       .prepare("INSERT OR REPLACE INTO rates VALUES(?,?)")
       .run(customer.id, Math.round(Number(value) * 100));
   }
+  audit(
+    u.id,
+    "Komisyon değişti",
+    number,
+    f.get("operation") === "clear" ? "Kaldırıldı" : "%" + value,
+  );
   redirect(path + "&ok=1");
 }

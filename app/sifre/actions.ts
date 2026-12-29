@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { createTransport } from "nodemailer";
-import { db, hash, digest, atomic } from "@/lib/db";
+import { audit, db, hash, digest, atomic } from "@/lib/db";
 
 export async function requestReset(f: FormData) {
   const email = String(f.get("email") || "")
@@ -88,6 +88,7 @@ export async function resetPassword(f: FormData) {
     sql
       .prepare("UPDATE users SET password=? WHERE id=?")
       .run(encoded, result.id);
+    audit(Number(result.id), "Şifre sıfırlandı", Number(result.id));
     sql.prepare("DELETE FROM sessions WHERE uid=?").run(result.id);
     sql.prepare("DELETE FROM attempts WHERE email=?").run(result.email);
   });

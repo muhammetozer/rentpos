@@ -53,3 +53,9 @@ SMTP_PASS=
 587 için STARTTLS, 465 için doğrudan TLS kullanılır. SMTP_PASS değerini gizli değişken olarak saklayın. Gönderen adresini sağlayıcıda doğrulayın. SMTP yapılandırması yoksa /sifre sayfasında gönderim yapılamaz. Başvuru onayı e-posta gönderimini tetiklemez.
 
 Aktif hesaplar için tek kullanımlık bağlantı 30 dakika geçerlidir. Dakikada bir yeni bağlantı istenebilir. Yeni bağlantı eskisini geçersiz kılar. Başarılı sıfırlama tüm oturumları sonlandırır. E-posta teslim hatalarını sunucu günlüklerinden izleyin. Canlıda IP bazlı hız sınırı da uygulayın.
+
+## Hesap güvenliği ve işlem günlüğü
+
+- Tüm kullanıcılar /panel/hesap üzerinden diğer oturumlarını kapatabilir. Şifre değiştirmek için mevcut şifre gerekir. Yeni şifre 12–256 karakter olmalı ve eskisinden farklı olmalıdır. Değişiklik tüm oturumları ve bekleyen şifre sıfırlama bağlantılarını geçersiz kılar. Giriş ve mevcut şifre doğrulaması aynı 10 dakikalık hatalı deneme sayacını kullanır.
+- Süper admin /panel/kayitlar üzerinden girişleri, hesap ve rol değişikliklerini, başvuru kararlarını, müşteri aktarımını, komisyon ve tarife değişikliklerini, tahsilat taleplerini ve satış eşitlemelerini işlem türüne göre filtreleyebilir. Saatler Türkiye saatidir. Otomatik satış eşitlemeleri “Sistem” olarak görünür.
+- Günlük tablosu ilk bağlantıda otomatik oluşturulur. Geçmiş işlemler geriye dönük oluşturulmaz. Kayıtlar uygulamayla aynı SQLite dosyasındadır. Üretimde erişim, yedekleme ve saklama süresini ayrıca yönetin.

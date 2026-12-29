@@ -1,7 +1,7 @@
 "use server";
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
-import { db, requireUser, can } from "@/lib/db";
+import { audit, db, requireUser, can } from "@/lib/db";
 import {
   directory,
   checkDirectory,
@@ -29,7 +29,7 @@ export async function refresh() {
   redirect(page + "?msg=updated");
 }
 export async function sync(f: FormData) {
-  await requireUser(["admin"]);
+  const user = await requireUser(["admin"]);
   const start = field(f, "start"),
     end = field(f, "end");
   const days = (Date.parse(end) - Date.parse(start)) / 86400000;
@@ -40,7 +40,7 @@ export async function sync(f: FormData) {
     redirect(page + "?msg=date");
   let result;
   try {
-    result = await reconcile(start, end);
+    result = await reconcile(start, end, user.id);
   } catch {
     redirect(page + "?msg=connection");
   }
@@ -69,7 +69,7 @@ export async function collect(f: FormData) {
     .join(" · ");
   let destination;
   try {
-    destination = await issue(uid, amount, field(f, "nonce"), note);
+    destination = await issue(uid, amount, field(f, "nonce"), note, user.id);
   } catch {
     redirect(page + "?msg=failed");
   }
@@ -134,6 +134,15 @@ export async function pricing(f: FormData) {
         (op === "bind" ? "binding" : op === "save" ? "rates" : "publishError"),
     );
   }
+  audit(
+    user.id,
+    op === "publish"
+      ? "Tarife yayınlandı"
+      : op === "bind"
+        ? "Alt bayi bağlandı"
+        : "Tarife kaydedildi",
+    String(c.number),
+  );
   redirect(
     path + (op === "publish" ? "published" : op === "bind" ? "bound" : "saved"),
   );

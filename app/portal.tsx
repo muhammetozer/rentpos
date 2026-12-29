@@ -38,7 +38,7 @@ export function Portal(props: Props & { signin?: boolean }) {
   );
 }
 async function Content({ searchParams, signin }: Props & { signin?: boolean }) {
-  const { kind, ok, error, fileError } = await searchParams;
+  const { kind, ok, error, changed, fileError } = await searchParams;
   const business = kind === "kurumsal";
   if (!signin && fileError)
     return (
@@ -110,6 +110,12 @@ async function Content({ searchParams, signin }: Props & { signin?: boolean }) {
           ? "Hesabınıza kayıtlı e-posta adresiyle giriş yapın."
           : "Başvurunuzu değerlendirmek ve size ulaşmak için bu bilgileri kullanacağız."}
       </p>
+      {signin && changed === "1" && (
+        <p role="status">
+          Şifreniz değiştirildi. Tüm oturumlar kapatıldı. Yeni şifrenizle giriş
+          yapın.
+        </p>
+      )}
       {error && (
         <p role="alert">
           Giriş yapılamadı. Bilgilerinizi kontrol edin veya 10 dakika sonra

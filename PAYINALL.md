@@ -54,3 +54,9 @@ Komut listAllMerchantInfo çağrısı ile kullanılan entegratör hesabının ba
 - [Alt bayi bilgileri](https://posdeveloper.payinall.com/#submerchant) için listSubMerchants çağrısı mainMerchantId kullanır. Ana bayi kimliğini alt bayi kartına yazmayın.
 - [Satış fiyatı](https://posdeveloper.payinall.com/#alt-bayi-satis-fiyati) için PAYINALL_MAIN_UUID verilmediyse UUID biçimindeki PAYINALL_MAIN_ID imzanın X-Merchant-Id başlığında kullanılır. Payinall farklı bir ana bayi UUID verdiyse bunu ayrıca tanımlayın. Adres için doğrudan bağlı alt bayinin ayrı UUID değeri gerekir. Tüm taksitler yayın öncesinde tekrar doğrulanır.
 - [Kartla ödeme](https://posdeveloper.payinall.com/#odeme) bölümündeki SubMerchantId ve Amount parametreleri [link oluşturma](https://posdeveloper.payinall.com/#link) örneğinde belirtilmemiştir. Hesaba özel link sözleşmesi doğrulanmadıysa sihirbazda link ayarlarını atlayın. Bağlantı testi yalnızca liste erişimini doğrular.
+
+## Tekrarlanan talepler ve eşitleme kontrolü
+
+Aynı form isteği tekrar gelirse müşteri, alt bayi, kuruş tutarı ve açıklama aynı olduğu sürece yalnızca bekleyen, izinli ödeme bağlantısı yeniden döndürülür. Ödenmiş, henüz oluşturulan veya sonucu belirsiz taleplerde ikinci bir API çağrısı yapılmaz. Yeni form yeni istek numarası üretir. Sonuç belirsizse yeni talep açmadan önce Payinall üzerinden kontrol edin.
+
+Süper admin işlem günlüğünde “Satış eşitleme” filtresiyle tarih aralığını, değişen kayıt sayısını ve atlama nedenlerinin toplamlarını görebilir. Aynı durumdaki tekrarlı satışlar değişiklik sayılmaz. Başarısız eşitlemeler ayrı bir işlem türüdür. Ham sağlayıcı yanıtı günlüğe yazılmaz.

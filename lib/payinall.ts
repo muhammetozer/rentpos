@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { atomic, db, digest } from "./db";
+import { audit, atomic, db, digest } from "./db";
 
 const env = process.env;
 export const mode = env.PAYINALL_MODE || "off";
@@ -322,6 +322,7 @@ export async function issue(
   amount: number,
   nonce: string,
   note: string,
+  actor = uid,
 ) {
   if (!linkReady) throw Error("config");
   assertScope();
@@ -343,8 +344,17 @@ export async function issue(
         "INSERT OR IGNORE INTO pay_links(ref,nonce,uid,merchant,amount,note,state) VALUES(?,?,?,?,?,?,'Oluşturuluyor')",
       )
       .run(ref, nonce, uid, m.id, amount, note).changes
-  )
-    return;
+  ) {
+    const previous = sql
+      .prepare(
+        "SELECT url FROM pay_links WHERE nonce=? AND uid=? AND merchant=? AND amount=? AND note=? AND state='Beklemede'",
+      )
+      .get(nonce, uid, m.id, amount, note);
+    if (typeof previous?.url === "string" && safeLink(previous.url))
+      return previous.url;
+    throw Error("duplicate");
+  }
+  audit(actor, "Ödeme bağlantısı istendi", uid, ref);
   try {
     const data = await call("/api/payorderlink/createpaylink", {
       merchantId: main,
@@ -374,7 +384,23 @@ export async function issue(
     throw Error("uncertain");
   }
 }
-export async function reconcile(startDate: string, endDate: string) {
+export async function reconcile(
+  startDate: string,
+  endDate: string,
+  actor: number | null = null,
+) {
+  try {
+    return await importSales(startDate, endDate, actor);
+  } catch (error) {
+    audit(actor, "Satış eşitleme başarısız", startDate + " – " + endDate);
+    throw error;
+  }
+}
+async function importSales(
+  startDate: string,
+  endDate: string,
+  actor: number | null,
+) {
   if (!reportReady) throw Error("report");
   const data = await call("/api/payorder/listAllMerchantPayorder", {
     entegratorMerchantId: integrator,
@@ -391,6 +417,11 @@ export async function reconcile(startDate: string, endDate: string) {
   const sql = db();
   let count = 0,
     skipped = 0;
+  const reasons: Record<string, number> = {};
+  function skip(reason: string) {
+    skipped++;
+    reasons[reason] = (reasons[reason] ?? 0) + 1;
+  }
   atomic(() => {
     for (const r of data.virtualPos.list) {
       if (
@@ -398,31 +429,45 @@ export async function reconcile(startDate: string, endDate: string) {
         typeof r.MerchantId !== "string" ||
         typeof r.TransactionId !== "string"
       ) {
-        skipped++;
+        skip("Eksik kimlik");
         continue;
       }
       const m = sql
         .prepare("SELECT uid FROM pay_merchants WHERE id=? AND uid IS NOT NULL")
         .get(String(r.MerchantId));
+      if (!m) {
+        skip("Eşleşmeyen bayi");
+        continue;
+      }
+      if (
+        r.TransactionType !== "Satış" ||
+        !["Başarılı", "Başarısız"].includes(r.Status)
+      ) {
+        skip("Kapsam dışı işlem veya durum");
+        continue;
+      }
+      if (
+        [r.Currency, r.CurrencyCode].some(
+          (x) => x != null && x !== "" && !["TRY", "949"].includes(String(x)),
+        )
+      ) {
+        skip("Para birimi");
+        continue;
+      }
       const amount = decimal(r.Amount, reportUnit === "TRY" ? 2 : 0);
       const date = Date.parse(r.DateUpdate);
       if (
-        !m ||
         !Number.isSafeInteger(amount) ||
         amount <= 0 ||
         !Number.isFinite(date) ||
-        !r.TransactionId ||
-        r.TransactionType !== "Satış" ||
-        !["Başarılı", "Başarısız"].includes(r.Status) ||
-        ((r.Currency || r.CurrencyCode) &&
-          !["TRY", "949"].includes(String(r.Currency || r.CurrencyCode)))
+        !r.TransactionId
       ) {
-        skipped++;
+        skip("Geçersiz tutar veya tarih");
         continue;
       }
       const reference = String(r.TransactionId);
       if (!/^[a-zA-Z0-9_-]{1,100}$/.test(reference)) {
-        skipped++;
+        skip("Geçersiz referans");
         continue;
       }
       const row = sql
@@ -440,7 +485,7 @@ export async function reconcile(startDate: string, endDate: string) {
             (linkField && r[linkField] && l.linkId !== r[linkField]),
         )
       ) {
-        skipped++;
+        skip("Bağlantı uyuşmazlığı");
         continue;
       }
       const existing = sql
@@ -453,7 +498,7 @@ export async function reconcile(startDate: string, endDate: string) {
           !["Başarılı", "Başarısız"].includes(String(existing.status)) ||
           (existing.status === "Başarılı" && r.Status !== "Başarılı"))
       ) {
-        skipped++;
+        skip("Mevcut işlemle çelişki");
         continue;
       }
       sql
@@ -473,8 +518,18 @@ export async function reconcile(startDate: string, endDate: string) {
           .run(row[0].ref);
       if (!existing || existing.status !== r.Status) count++;
     }
+    audit(
+      actor,
+      "Satış eşitleme",
+      startDate + " – " + endDate,
+      [
+        count + " değişiklik",
+        skipped + " atlandı",
+        ...Object.entries(reasons).map(([k, v]) => k + " (" + v + ")"),
+      ].join(" · "),
+    );
   });
-  return { count, skipped };
+  return { count, skipped, reasons };
 }
 
 // Only contact fields with an explicit shared provider ID can be suggested.

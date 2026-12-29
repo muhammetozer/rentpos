@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { atomic, db, hash } from "./db";
+import { audit, atomic, db, hash } from "./db";
 import { assertScope } from "./payinall";
 export type Transfer = {
   id: string;
@@ -56,6 +56,7 @@ export function importCustomers(rows: Transfer[], actor: number) {
       sql
         .prepare("INSERT INTO imports(uid,actor,merchant) VALUES(?,?,?)")
         .run(uid, actor, r.id);
+      audit(actor, "Müşteri aktarıldı", uid);
     });
   });
 }
