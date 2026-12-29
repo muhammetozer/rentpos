@@ -3,7 +3,7 @@ import { atomic, db, digest } from "./db";
 
 const env = process.env;
 export const mode = env.PAYINALL_MODE || "off";
-const main = env.PAYINALL_MAIN_ID,
+const main = env.PAYINALL_MAIN_ID?.trim(),
   secret = env.PAYINALL_SECRET;
 const integrator = env.PAYINALL_INTEGRATOR_ID || main;
 const integrationKey = env.PAYINALL_INTEGRATOR_SECRET || secret;
@@ -20,18 +20,32 @@ const unit = env.PAYINALL_LINK_UNIT,
 const checkout = env.PAYINALL_CHECKOUT_HOST || "posmerchant.payinall.com";
 const origin = env.APP_URL;
 const fields = [subField, amountField, ...(refField ? [refField] : [])];
-export const configured = !!(
-  main &&
-  secret &&
-  integrator &&
-  integrationKey &&
-  ["test", "live"].includes(mode)
-);
-export const linkReady = !!(
+const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const mainUuid =
+  env.PAYINALL_MAIN_UUID?.trim() ||
+  (main && uuidPattern.test(main) ? main : "");
+export const maskedMain = main ? "••••" + main.slice(-4) : "Tanımlanmadı";
+export function subIdAllowed(id: string) {
+  return (
+    !!id.trim() &&
+    ![main, mainUuid].some(
+      (value) => value && value.toLowerCase() === id.trim().toLowerCase(),
+    )
+  );
+}
+export function subUuidAllowed(uuid: string) {
+  return uuidPattern.test(uuid) && subIdAllowed(uuid);
+}
+export const configured = !!(main && secret && ["test", "live"].includes(mode));
+export const reportReady =
   configured &&
+  Boolean(env.PAYINALL_INTEGRATOR_ID) ===
+    Boolean(env.PAYINALL_INTEGRATOR_SECRET) &&
+  ["TRY", "kurus"].includes(reportUnit || "");
+export const linkReady = !!(
+  reportReady &&
   origin &&
   (refField || linkField) &&
-  ["TRY", "kurus"].includes(reportUnit || "") &&
   /^https:\/\/[a-z0-9.-]+\/?$/i.test(origin) &&
   ["TRY", "kurus"].includes(unit || "") &&
   fields.every((k) => /^[A-Za-z][A-Za-z0-9_]*$/.test(k)) &&
@@ -43,10 +57,8 @@ export const linkReady = !!(
   ]).size ===
     fields.length + 3
 );
-export const reportReady =
-  configured && ["TRY", "kurus"].includes(reportUnit || "");
 export const priceReady =
-  configured && !!env.PAYINALL_MAIN_UUID && mode === "live";
+  configured && uuidPattern.test(mainUuid) && mode === "live";
 export const installments = Array.from({ length: 12 }, (_, i) => i + 1);
 export type Price = { installment: number; rate: string; cost: string };
 export type Merchant = {
@@ -107,7 +119,7 @@ async function call(path: string, payload: object, priceKey?: string) {
     const ts = String(Math.floor(Date.now() / 1000));
     const message = ["PUT", path, ts, priceKey, digest(body)].join("\n");
     Object.assign(headers, {
-      "X-Merchant-Id": env.PAYINALL_MAIN_UUID,
+      "X-Merchant-Id": mainUuid,
       "X-Timestamp": ts,
       "Idempotency-Key": priceKey,
       "X-Signature": createHmac("sha512", secret!)
@@ -132,8 +144,8 @@ async function readDirectory() {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      entegratorMerchantId: integrator,
-      secretKey: integrationKey,
+      entegratorMerchantId: main,
+      secretKey: secret,
     }),
     cache: "no-store",
     redirect: "error",
@@ -143,12 +155,24 @@ async function readDirectory() {
   const data = await response.json();
 
   if (
-    !data.success ||
-    data.entegratorMerchantId !== integrator ||
+    data.success !== true ||
+    data.entegratorMerchantId !== main ||
     !Array.isArray(data.merchants) ||
     data.merchantCount !== data.merchants.length
   )
     throw Error("directory");
+  const ids = new Set<string>();
+  for (const m of data.merchants) {
+    if (
+      typeof m?.merchantId !== "string" ||
+      !subIdAllowed(m.merchantId) ||
+      ids.has(m.merchantId) ||
+      typeof m.companyName !== "string" ||
+      !m.companyName.trim()
+    )
+      throw Error("merchant");
+    ids.add(m.merchantId);
+  }
   return data;
 }
 export async function checkDirectory() {
@@ -184,13 +208,6 @@ export async function directory() {
     const sql = db();
     sql.exec("UPDATE pay_merchants SET enabled=0");
     for (const m of data.merchants) {
-      if (
-        typeof m.merchantId !== "string" ||
-        !m.merchantId ||
-        !m.companyName ||
-        m.merchantId === main
-      )
-        throw Error("merchant");
       const virtual = (Array.isArray(m.rates) ? m.rates : []).filter(
         (v: Record<string, unknown>) =>
           v.product === "virtual_pos" &&
@@ -226,15 +243,22 @@ export async function publish(m: Merchant) {
   if (
     !priceReady ||
     !m.uuid ||
+    !subUuidAllowed(m.uuid) ||
+    !subIdAllowed(m.id) ||
     !m.draft ||
     !m.version ||
     !m.enabled ||
     m.busy > Math.floor(Date.now() / 1000) - 90
   )
     throw Error("price");
-  const rates = (JSON.parse(m.draft) as Price[]).map(
-    ({ installment, rate }) => ({ installment, rate }),
-  );
+  const draft: Price[] = JSON.parse(m.draft);
+  if (!Array.isArray(draft) || draft.length !== 12) throw Error("rates");
+  const rates = installments.map((installment) => {
+    const entry = draft.find((p) => p.installment === installment);
+    if (!entry || Number(percent(entry.rate)) < Number(percent(entry.cost)))
+      throw Error("rates");
+    return { installment, rate: percent(entry.rate) };
+  });
   const sql = db();
   if (
     !sql
@@ -299,11 +323,12 @@ export async function issue(
   nonce: string,
   note: string,
 ) {
+  if (!linkReady) throw Error("config");
   assertScope();
   const m = merchant(uid);
   if (
-    !linkReady ||
     !m?.enabled ||
+    !subIdAllowed(m.id) ||
     !Number.isSafeInteger(amount) ||
     amount < 1 ||
     amount > 99999999999 ||

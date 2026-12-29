@@ -5,6 +5,7 @@ import Link from "next/link";
 import { db, type User } from "@/lib/db";
 import {
   configured,
+  maskedMain,
   installments,
   linkReady,
   reportReady,
@@ -132,13 +133,19 @@ export function Payments({ user, query }: { user: User; query: Query }) {
         {admin ? (
           <article className="box">
             <h2>Payinall bağlantısı</h2>
+            <p>
+              Ana bayi · {maskedMain} ·{" "}
+              {priceReady
+                ? "Fiyat servisi ayarları tanımlı"
+                : "Fiyat yayını kapalı"}
+            </p>
             {configured ? (
               <>
                 <p>
                   {mode === "test" ? "Test" : "Canlı"} ortamı ·{" "}
                   {reportReady
                     ? "Rapor ayarları tanımlı"
-                    : "Rapor birimi eksik"}{" "}
+                    : "Rapor birimi veya entegratör ayarları eksik"}{" "}
                   ·{" "}
                   {linkReady
                     ? "Ödeme linki alanları tanımlı"
@@ -291,8 +298,8 @@ export function Pricing({
             </select>
           </label>
           <label>
-            Fiyat servisi UUID (isteğe bağlı)
-            <input name="uuid" />
+            Alt bayi UUID (fiyat yayını için)
+            <input name="uuid" placeholder="Alt bayinin UUID değeri" />
           </label>
           <label>
             <input type="checkbox" name="confirm" required /> Firma eşleşmesini

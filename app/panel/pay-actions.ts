@@ -14,6 +14,8 @@ import {
   reconcile,
   assertScope,
   safeLink,
+  subUuidAllowed,
+  subIdAllowed,
 } from "@/lib/payinall";
 const field = (f: FormData, name: string) => String(f.get(name) || "").trim();
 const page = "/panel/tahsilat";
@@ -93,8 +95,8 @@ export async function pricing(f: FormData) {
         uuid = field(f, "uuid") || null;
       if (
         !f.has("confirm") ||
-        (uuid &&
-          !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(uuid)) ||
+        !subIdAllowed(id) ||
+        (uuid && !subUuidAllowed(uuid)) ||
         !db()
           .prepare(
             "UPDATE pay_merchants SET uid=?,uuid=? WHERE id=? AND enabled=1 AND (uid IS NULL OR uid=?) AND (uuid IS NULL OR uuid=?)",

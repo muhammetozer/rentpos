@@ -45,3 +45,12 @@ Komisyon izni olan personel taslak hazırlayabilir. Yayın sadece süper admin i
 Node.js 24 ile proje dizininde `npm ci` sonrasında `npm run payinall:setup` çalıştırın. İlk bağlantı için Test seçin ve o ortama ait ana bayi kimliği ile gizli anahtarı terminale girin. Ayrı entegratör varsa onun bilgilerini girin. Link sözleşmesini henüz almadıysanız ilgili soruya hayır yanıtı verin. Bu durumda yeni kurulumda bayi listesi test edilebilir, tahsilat kapalı kalır.
 
 Komut listAllMerchantInfo çağrısı ile kullanılan entegratör hesabının bayi listesini doğrular. Ödeme ve fiyat yetkilerini doğrulamaz. Başarılı sonuç ve kaydetme onayından sonra .env.local güncellenir. Bu dosyayı paylaşmayın. Ortam veya hesap değiştirirken ayrı veritabanı kullanın. Sunucuyu yeniden başlatıp süper admin olarak Tahsilat → Bağlantıyı test et düğmesine basın. Bu kontrol veritabanına bayi veya ödeme kaydetmez.
+
+## Ana bayi kimliği ile kurulum
+
+`npm run payinall:setup -- --merchant-id=ANA_BAYI_KIMLIGI` komutunda örnek kimliğin yerine Payinall'ın ilgili ortam için verdiği Merchant ID değerini kullanın. Secret Key yalnızca maskeli terminal sorusuna girilmelidir. Üretim kimliğini test ortamına göndermeyin.
+
+- [Bayi listesi](https://posdeveloper.payinall.com/#services) için listAllMerchantInfo çağrısı entegratorMerchantId adındaki alanda ana bayi kimliğini, secretKey alanında aynı hesabın anahtarını kullanır. Ayrı raporlama hesabı bu isteği değiştirmez. Rapor birimini bilmeden müşteri listesi kontrol edilebilir.
+- [Alt bayi bilgileri](https://posdeveloper.payinall.com/#submerchant) için listSubMerchants çağrısı mainMerchantId kullanır. Ana bayi kimliğini alt bayi kartına yazmayın.
+- [Satış fiyatı](https://posdeveloper.payinall.com/#alt-bayi-satis-fiyati) için PAYINALL_MAIN_UUID verilmediyse UUID biçimindeki PAYINALL_MAIN_ID imzanın X-Merchant-Id başlığında kullanılır. Payinall farklı bir ana bayi UUID verdiyse bunu ayrıca tanımlayın. Adres için doğrudan bağlı alt bayinin ayrı UUID değeri gerekir. Tüm taksitler yayın öncesinde tekrar doğrulanır.
+- [Kartla ödeme](https://posdeveloper.payinall.com/#odeme) bölümündeki SubMerchantId ve Amount parametreleri [link oluşturma](https://posdeveloper.payinall.com/#link) örneğinde belirtilmemiştir. Hesaba özel link sözleşmesi doğrulanmadıysa sihirbazda link ayarlarını atlayın. Bağlantı testi yalnızca liste erişimini doğrular.

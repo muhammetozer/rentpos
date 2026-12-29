@@ -44,11 +44,28 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  await key("PAYINALL_MAIN_ID", "Ana bayi Merchant ID");
+  const supplied = process.argv
+    .find((x) => x.startsWith("--merchant-id="))
+    ?.slice("--merchant-id=".length);
+  if (supplied) {
+    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(supplied)) throw Error();
+    if (old.PAYINALL_MAIN_ID && old.PAYINALL_MAIN_ID !== supplied) {
+      console.error(
+        "Kayıtlı ana bayi farklı. Bu hesap için ayrı bir .env.local ve veritabanı kullanın.",
+      );
+      process.exitCode = 1;
+      return;
+    }
+    updates.PAYINALL_MAIN_ID = supplied;
+    console.log("Ana bayi ••••" + supplied.slice(-4));
+  } else await key("PAYINALL_MAIN_ID", "Ana bayi Merchant ID");
+  if (old.PAYINALL_MAIN_ID && old.PAYINALL_MAIN_ID !== updates.PAYINALL_MAIN_ID)
+    throw Error();
+
   await key("PAYINALL_SECRET", "Ana bayi Secret Key", true);
   if (
     await confirm({
-      message: "Entegratör bilgileriniz ayrı mı?",
+      message: "İşlem raporu için entegratör bilgileriniz ayrı mı?",
       default: !!old.PAYINALL_INTEGRATOR_ID,
     })
   ) {
@@ -101,6 +118,16 @@ async function main() {
     )
       throw Error();
   }
+  if (!updates.APP_URL && !old.PAYINALL_REPORT_UNIT) {
+    updates.PAYINALL_REPORT_UNIT = await select({
+      message: "Payinall satış raporundaki tutar birimi",
+      choices: [
+        { name: "Henüz doğrulanmadı (raporlar kapalı)", value: "" },
+        { name: "Türk lirası", value: "TRY" },
+        { name: "Kuruş", value: "kurus" },
+      ],
+    });
+  }
   Object.assign(process.env, old, updates);
   const api = await import("../lib/payinall");
   if (updates.APP_URL && !api.linkReady) {
@@ -110,6 +137,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  console.log("Yalnızca ana bayi listeleme erişimi kontrol ediliyor.");
   const result = await api.checkDirectory();
   console.log(result.message);
   if (!result.ok) {
