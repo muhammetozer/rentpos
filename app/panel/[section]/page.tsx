@@ -1,7 +1,8 @@
 import Migrate from "../migrate";
 import { configured, merchants, sameScope } from "@/lib/payinall";
 import { AccountSecurity, AuditLog } from "../security";
-import { History, UserRound, UserRoundPlus } from "lucide-react";
+import Finance from "../finance";
+import { ChartColumn, History, UserRound, UserRoundPlus } from "lucide-react";
 import { Payments } from "../pay";
 import { Wallet } from "lucide-react";
 import Roles from "../roles";
@@ -46,6 +47,7 @@ const links = [
   ["aktarim", "Müşteri aktarımı"],
   ["hesap", "Hesabım"],
   ["kayitlar", "İşlem günlüğü"],
+  ["finans", "Finans yönetimi"],
 ];
 export default function Page(props: PageProps) {
   return (
@@ -71,6 +73,7 @@ async function Dashboard({ params, searchParams }: PageProps) {
     admin || user.role === "customer",
     admin,
     true,
+    admin,
     admin,
   ];
   const index = links.findIndex(([s]) => s === section);
@@ -129,6 +132,7 @@ async function Dashboard({ params, searchParams }: PageProps) {
               UserRoundPlus,
               UserRound,
               History,
+              ChartColumn,
             ][i];
             return (
               allowed[i] && (
@@ -162,7 +166,7 @@ async function Dashboard({ params, searchParams }: PageProps) {
             {totals && (
               <>
                 <article className="box accent">
-                  Toplam tahsilat<h1>{money(Number(totals.paid))}</h1>
+                  Brüt tahsilat<h1>{money(Number(totals.paid))}</h1>
                 </article>
                 <article className="box">
                   Sanal POS işlemi<h1>{Number(totals.n)}</h1>
@@ -185,7 +189,9 @@ async function Dashboard({ params, searchParams }: PageProps) {
             )}
           </div>
         )}
-        {index === 9 ? (
+        {index === 11 ? (
+          <Finance query={await searchParams} />
+        ) : index === 9 ? (
           <AccountSecurity user={user} query={await searchParams} />
         ) : index === 10 ? (
           <AuditLog query={await searchParams} />
@@ -288,7 +294,15 @@ async function Dashboard({ params, searchParams }: PageProps) {
                     defaultValue={status}
                   >
                     <option value="">Tüm durumlar</option>
-                    {["Başarılı", "Beklemede", "Başarısız", "İade"].map((x) => (
+                    {[
+                      "Başarılı",
+                      "Beklemede",
+                      "Başarısız",
+                      "İade",
+                      "Kısmi iade",
+                      "İptal",
+                      "Kontrol bekliyor",
+                    ].map((x) => (
                       <option key={x}>{x}</option>
                     ))}
                   </select>
@@ -301,7 +315,16 @@ async function Dashboard({ params, searchParams }: PageProps) {
             <Transactions
               rows={sql
                 .prepare(
-                  "SELECT t.reference,t.created,t.amount,t.status,u.email FROM transactions t JOIN users u ON t.uid=u.id WHERE " +
+                  `WITH adjustments AS (
+ SELECT ref, sum(CASE WHEN state='done' THEN amount ELSE 0 END) returned,
+ max(state NOT IN ('done','rejected')) pending,max(kind='void' AND state='done') cancelled
+ FROM reversals GROUP BY ref)
+ SELECT t.reference,t.created,t.amount,t.status,t.returned,u.email FROM (
+ SELECT x.*,coalesce(a.returned,0) returned,CASE WHEN a.pending THEN 'Kontrol bekliyor'
+ WHEN a.cancelled THEN 'İptal' WHEN a.returned=x.amount THEN 'İade'
+ WHEN a.returned>0 THEN 'Kısmi iade' ELSE x.original END status
+ FROM (SELECT uid,created,amount,reference,status original FROM transactions) x LEFT JOIN adjustments a ON a.ref=x.reference
+ ) t JOIN users u ON t.uid=u.id WHERE ` +
                     owner +
                     " AND instr(t.reference,?)>0 AND (?='' OR t.status=?) ORDER BY t.created DESC LIMIT ?",
                 )
@@ -415,7 +438,8 @@ function Transactions({
             {admin && <th>Müşteri</th>}
             <th>Tarih (UTC)</th>
             <th>Durum</th>
-            <th>Tutar</th>
+            <th>Brüt tutar</th>
+            <th>İptal / iade</th>
           </tr>
         </thead>
         <tbody>
@@ -426,6 +450,7 @@ function Transactions({
               <td>{String(r.created)}</td>
               <td>{String(r.status)}</td>
               <td>{money(Number(r.amount))}</td>
+              <td>{money(Number(r.returned))}</td>
             </tr>
           ))}
         </tbody>

@@ -12,6 +12,7 @@ test("Payinall | bayi, sabit tutar, tekil kayıt, mutabakat ve fiyatlar", async 
     RENTPOS_DIR: dir,
     ADMIN_EMAIL: "",
     PAYINALL_MODE: "live",
+    PAYINALL_REVERSALS: "enabled",
     PAYINALL_MAIN_ID: mainId,
     PAYINALL_SECRET: "fixture",
     PAYINALL_MAIN_UUID: "",
@@ -91,6 +92,24 @@ test("Payinall | bayi, sabit tutar, tekil kayıt, mutabakat ve fiyatlar", async 
         linkId: "L1",
       });
     }
+    if (url.endsWith("/create/refund") || url.endsWith("/create/void")) {
+      assert.equal(body.merchantId, mainId);
+      assert.equal(body.SubMerchantId, "sub");
+      assert.equal(body.secretKey, "fixture");
+      assert.equal(body.payorderId, reference);
+      if (url.endsWith("/create/void")) {
+        assert.equal(body.amount, undefined);
+        return Response.json({
+          TransactionId: reference,
+          Success: true,
+          MessageCode: "00",
+        });
+      }
+      assert.equal(body.status, 4);
+      assert.equal(body.amount, 25.5);
+      if (body.makerDescription === "timeout") throw Error("timeout");
+      return Response.json({ status: "OK", approvalRequestId: "request-1" });
+    }
     if (url.endsWith("/listAllMerchantPayorder")) {
       assert.equal(body.entegratorMerchantId, "reporting");
       assert.equal(body.secretKey, "report-only");
@@ -98,6 +117,7 @@ test("Payinall | bayi, sabit tutar, tekil kayıt, mutabakat ve fiyatlar", async 
         MerchantId: "sub",
         TransactionId: reference,
         TransactionType: "Satış",
+        Installment: "2",
         Amount: 123.45,
         Status: "Başarılı",
         Currency: "TRY",
@@ -155,6 +175,7 @@ test("Payinall | bayi, sabit tutar, tekil kayıt, mutabakat ve fiyatlar", async 
     false,
   );
   assert.equal((await api.checkDirectory()).ok, true);
+  assert.equal((await api.checkReport()).ok, true);
   assert.equal(sql.prepare("SELECT COUNT(*) n FROM pay_scope").get()?.n, 0);
   assert.equal(api.merchants().length, 0);
   assert.equal(api.subUuidAllowed(mainId.toUpperCase()), false);
@@ -235,4 +256,47 @@ test("Payinall | bayi, sabit tutar, tekil kayıt, mutabakat ve fiyatlar", async 
     sql.prepare("SELECT sum(amount) n FROM transactions").get()?.n,
     12345,
   );
+
+  const { sales, summarize, settle, confirmReversal } =
+    await import("../lib/finance");
+  const all = () => sales("2000", "2100", 0);
+  assert.equal(sales("2000", "2100", 2).length, 0);
+  assert.equal(summarize(all()).estimate, 339 - 154);
+  assert.equal(summarize(all()).verified, 0);
+  settle(1, reference, 0, 340, 154, 10);
+  assert.equal(summarize(all()).profit, 176);
+  assert.equal(summarize(all()).payout, 12005);
+  const send = (op: string, n: number, reason = "test refund", prev = 0) =>
+    api.reverseSale(1, reference, randomUUID(), op, n, reason, prev);
+  await assert.rejects(send("void", 12344));
+  await assert.rejects(send("refund", 2550));
+  sql.prepare("UPDATE sale_info SET day='2025-02-02'").run();
+  await assert.rejects(send("void", 12345));
+  assert.equal(await send("refund", 2550), "pending");
+  assert.equal(summarize(all()).net, 12345);
+  await assert.rejects(send("refund", 2550));
+  assert.throws(() => settle(1, reference, 0, 110, 100, 0));
+  const id = all()[0].request!;
+  confirmReversal(1, id, "done");
+  assert.throws(() => confirmReversal(1, id, "done"));
+  assert.equal(summarize(all()).net, 9795);
+  assert.equal(summarize(all()).verified, 0);
+  await assert.rejects(send("refund", 9796, "test refund", 2550));
+  assert.equal(await send("refund", 2550, "timeout", 2550), "unknown");
+  await assert.rejects(send("refund", 2550, "timeout", 2550));
+  confirmReversal(1, all()[0].request!, "rejected");
+  // Separate same-day transaction
+  reference = "new-sale";
+  sql
+    .prepare(
+      "INSERT INTO transactions(uid,reference,amount,status) VALUES(1,?,12345,'Başarılı')",
+    )
+    .run(reference);
+  sql
+    .prepare("INSERT INTO sale_info VALUES(?,'sub',?,1,NULL,NULL)")
+    .run(reference, api.turkeyDay());
+  assert.equal(await send("void", 12345), "done");
+  await assert.rejects(send("void", 12345));
+  assert.equal(summarize(all()).net, 9795);
+  assert.equal(api.turkeyDay(Date.parse("2026-01-01T21:01:00Z")), "2026-01-02");
 });

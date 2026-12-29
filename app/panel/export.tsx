@@ -20,7 +20,8 @@ export default function Export({
         ...(admin ? ["Müşteri"] : []),
         "Tarih (UTC)",
         "Durum",
-        "Tutar (TL)",
+        "Brüt tutar (TL)",
+        "İptal / iade (TL)",
       ],
       ...rows.map((r) => [
         r.reference,
@@ -28,21 +29,34 @@ export default function Export({
         r.created,
         r.status,
         (Number(r.amount) / 100).toFixed(2).replace(".", ","),
+        (Number(r.returned) / 100).toFixed(2).replace(".", ","),
       ]),
     ];
-    const csv = lines.map((row) => row.map(cell).join(";")).join("\r\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(
-      new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
-    );
-    a.download = "sanal-pos.csv";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    save(lines, "sanal-pos.csv");
   }
   return (
     <button className="light mb-3" onClick={download}>
       <Download size={16} />
       CSV indir
+    </button>
+  );
+}
+
+function save(lines: unknown[][], filename: string) {
+  const csv = lines.map((row) => row.map(cell).join(";")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
+  );
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+export function FinanceExport({ lines }: { lines: (string | number)[][] }) {
+  return (
+    <button className="light" onClick={() => save(lines, "rentpos-finans.csv")}>
+      <Download size={16} />
+      Finans CSV indir
     </button>
   );
 }

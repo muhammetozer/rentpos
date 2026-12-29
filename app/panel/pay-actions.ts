@@ -5,6 +5,7 @@ import { audit, db, requireUser, can } from "@/lib/db";
 import {
   directory,
   checkDirectory,
+  checkReport,
   issue,
   decimal,
   percent,
@@ -150,5 +151,12 @@ export async function pricing(f: FormData) {
 
 export async function testConnection() {
   await requireUser(["admin"]);
-  return checkDirectory();
+  const [directory, report] = await Promise.all([
+    checkDirectory(),
+    checkReport(),
+  ]);
+  return {
+    ok: directory.ok && report.ok,
+    message: directory.message + " " + report.message,
+  };
 }

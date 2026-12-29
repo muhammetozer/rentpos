@@ -110,8 +110,14 @@ export function assertScope() {
   if (!db().prepare("SELECT 1 FROM pay_scope WHERE scope=?").get(scope))
     throw Error("scope");
 }
-async function call(path: string, payload: object, priceKey?: string) {
-  assertScope();
+async function call(
+  path: string,
+  payload: object,
+  priceKey?: string,
+  probe = false,
+) {
+  if (!probe) assertScope();
+  else if (!sameScope()) throw Error("scope");
   const body = JSON.stringify(payload),
     headers: Record<string, string> = { "Content-Type": "application/json" };
   if (priceKey) {
@@ -288,15 +294,20 @@ export async function publish(m: Merchant) {
       )
     )
       throw Error("response");
-    sql
-      .prepare(
-        "UPDATE pay_merchants SET published=draft,remote=?,removed=? WHERE version=?",
-      )
-      .run(
-        JSON.stringify(rates.map((v) => v.rate)),
-        Number(r.removed_override_count || 0),
-        m.version,
-      );
+    atomic(() => {
+      sql
+        .prepare("INSERT INTO tariffs VALUES(?,?,?)")
+        .run(m.id, Date.now(), m.draft!);
+      sql
+        .prepare(
+          "UPDATE pay_merchants SET published=draft,remote=?,removed=? WHERE version=?",
+        )
+        .run(
+          JSON.stringify(rates.map((v) => v.rate)),
+          Number(r.removed_override_count || 0),
+          m.version,
+        );
+    });
   } finally {
     sql
       .prepare("UPDATE pay_merchants SET busy=0 WHERE version=?")
@@ -401,19 +412,7 @@ async function importSales(
   endDate: string,
   actor: number | null,
 ) {
-  if (!reportReady) throw Error("report");
-  const data = await call("/api/payorder/listAllMerchantPayorder", {
-    entegratorMerchantId: integrator,
-    secretKey: integrationKey,
-    startDate,
-    endDate,
-  });
-  if (
-    data.entegratorMerchantId !== integrator ||
-    !Array.isArray(data.virtualPos?.list) ||
-    data.success === false
-  )
-    throw Error("response");
+  const data = await readReport(startDate, endDate);
   const sql = db();
   let count = 0,
     skipped = 0;
@@ -503,7 +502,7 @@ async function importSales(
       }
       sql
         .prepare(
-          "INSERT INTO transactions(uid,reference,created,amount,status) VALUES(?,?,?,?,?) ON CONFLICT(reference) DO UPDATE SET status=excluded.status",
+          "INSERT INTO transactions(uid,reference,created,amount,status) VALUES(?,?,?,?,?) ON CONFLICT(reference) DO UPDATE SET status=excluded.status,created=CASE WHEN transactions.status<>excluded.status THEN excluded.created ELSE transactions.created END",
         )
         .run(
           m.uid,
@@ -512,6 +511,37 @@ async function importSales(
           amount,
           r.Status,
         );
+      if (
+        r.Status === "Başarılı" &&
+        !sql.prepare("SELECT 1 FROM sale_info WHERE ref=?").get(reference)
+      ) {
+        const installment = Number(r.Installment);
+        const tariff = sql
+          .prepare(
+            "SELECT prices FROM tariffs WHERE merchant=? AND since<=? ORDER BY since DESC LIMIT 1",
+          )
+          .get(r.MerchantId, date);
+        const price: Price | undefined =
+          tariff &&
+          JSON.parse(String(tariff.prices)).find(
+            (x: Price) => x.installment === installment,
+          );
+        const fee = (rate: string) =>
+          Number(
+            (BigInt(amount) * BigInt(decimal(rate, 4)) + BigInt(500000)) /
+              BigInt(1000000),
+          );
+        sql
+          .prepare("INSERT INTO sale_info VALUES(?,?,?,?,?,?)")
+          .run(
+            reference,
+            r.MerchantId,
+            turkeyDay(date),
+            installments.includes(installment) ? installment : null,
+            price ? fee(price.rate) : null,
+            price ? fee(price.cost) : null,
+          );
+      }
       if (row.length && r.Status === "Başarılı")
         sql
           .prepare("UPDATE pay_links SET state='Ödendi' WHERE ref=?")
@@ -566,4 +596,162 @@ export async function providerContacts() {
     );
   }
   return contacts;
+}
+
+export function turkeyDay(ms = Date.now()) {
+  return new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Europe/Istanbul",
+  }).format(ms);
+}
+async function readReport(startDate: string, endDate: string, probe = false) {
+  if (!reportReady) throw Error("report");
+  const data = await call(
+    "/api/payorder/listAllMerchantPayorder",
+    {
+      entegratorMerchantId: integrator,
+      secretKey: integrationKey,
+      startDate,
+      endDate,
+    },
+    undefined,
+    probe,
+  );
+  if (
+    data.entegratorMerchantId !== integrator ||
+    !Array.isArray(data.virtualPos?.list) ||
+    data.success === false
+  )
+    throw Error("response");
+
+  return data;
+}
+export async function checkReport() {
+  try {
+    const data = await readReport(
+      turkeyDay(Date.now() - 86400000),
+      turkeyDay(),
+      true,
+    );
+    return {
+      ok: true,
+      message:
+        "Satış raporuna erişim doğrulandı. Dönen satır sayısı " +
+        data.virtualPos.list.length +
+        ". Tutar birimi ve tahsilat yetkisi ayrıca kontrol edilmelidir.",
+    };
+  } catch {
+    return {
+      ok: false,
+      message:
+        "Satış raporu doğrulanamadı. Entegratör bilgilerini, rapor birimini ve IP iznini kontrol edin.",
+    };
+  }
+}
+
+export const reversalReady = configured && env.PAYINALL_REVERSALS === "enabled";
+export async function reverseSale(
+  actor: number,
+  ref: string,
+  id: string,
+  kind: string,
+  amount: number,
+  reason: string,
+  expectedReturned: number,
+) {
+  if (
+    !reversalReady ||
+    !sameScope() ||
+    !Number.isSafeInteger(amount) ||
+    amount <= 0 ||
+    !/^([0-9a-f-]{36})$/.test(id) ||
+    reason.length < 5 ||
+    reason.length > 200
+  )
+    throw Error("input");
+  const sql = db();
+  const sale = sql
+    .prepare(
+      `SELECT t.amount,s.day,s.merchant FROM transactions t JOIN sale_info s ON s.ref=t.reference JOIN pay_merchants m ON s.merchant=m.id AND t.uid=m.uid WHERE t.reference=? AND t.status='Başarılı' AND m.enabled=1`,
+    )
+    .get(ref);
+  if (!sale || !subIdAllowed(String(sale.merchant))) throw Error("sale");
+  const today = turkeyDay();
+  const cancel = kind === "void";
+  if (
+    cancel
+      ? sale.day !== today || amount !== sale.amount
+      : kind !== "refund" || String(sale.day) >= today
+  )
+    throw Error("day");
+  atomic(() => {
+    const prior = sql
+      .prepare(
+        "SELECT coalesce(sum(amount),0) n FROM reversals WHERE ref=? AND state='done'",
+      )
+      .get(ref);
+    if (
+      prior?.n !== expectedReturned ||
+      amount > Number(sale.amount) - expectedReturned ||
+      sql
+        .prepare(
+          "SELECT 1 FROM reversals WHERE ref=? AND state NOT IN ('done','rejected')",
+        )
+        .get(ref)
+    )
+      throw Error("locked");
+    sql
+      .prepare(
+        "INSERT INTO reversals(id,ref,kind,amount,state) VALUES(?,?,?,?,'sending')",
+      )
+      .run(id, ref, kind, amount);
+    audit(
+      actor,
+      cancel ? "İptal istendi" : "İade istendi",
+      ref,
+      amount / 100 + " TL · " + id,
+    );
+  });
+  let state = "unknown",
+    approval: string | null = null;
+  try {
+    const data = await call(
+      cancel ? "/api/void/v1/create/void" : "/api/refund/v1/create/refund",
+      {
+        merchantId: main,
+        secretKey: secret,
+        SubMerchantId: sale.merchant,
+        payorderId: ref,
+        ...(!cancel
+          ? { makerDescription: reason, status: 4, amount: amount / 100 }
+          : {}),
+      },
+    );
+    if (
+      data.approvalRequestId ||
+      data.approval?._id ||
+      (!cancel && data.status === "OK")
+    ) {
+      state = "pending";
+      const key = data.approvalRequestId ?? data.approval?._id;
+      if (typeof key === "string") approval = key.slice(0, 120);
+    } else if (
+      cancel &&
+      data.Success === true &&
+      data.MessageCode === "00" &&
+      data.TransactionId === ref &&
+      !data.ErrorCode
+    )
+      state = "done";
+  } catch {
+    /* Belirsiz yanıtta otomatik tekrar para hareketini çoğaltabilir. */
+  }
+  atomic(() => {
+    sql
+      .prepare(
+        "UPDATE reversals SET state=?,provider=? WHERE id=? AND state='sending'",
+      )
+      .run(state, approval, id);
+    audit(actor, "Payinall talep yanıtı", ref, state + " · " + id);
+  });
+  return state;
 }
